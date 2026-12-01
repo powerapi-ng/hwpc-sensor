@@ -138,7 +138,6 @@ main(int argc, char **argv)
     struct storage_module *storage = NULL;
     struct report_config reporting_conf = {};
     zactor_t *reporting = NULL;
-    zhashx_t *cgroups_running = NULL; /* char *cgroup_name -> char *cgroup_absolute_path */
     zhashx_t *container_monitoring_actors = NULL; /* char *actor_name -> zactor_t *actor */
     struct ticker_config *ticker_conf = NULL;
     zactor_t *ticker = NULL;
@@ -287,7 +286,6 @@ main(int argc, char **argv)
 
 cleanup:
     zactor_destroy(&ticker);
-    zhashx_destroy(&cgroups_running);
     zhashx_destroy(&container_monitoring_actors);
     zactor_destroy(&system_perf_monitor);
     zactor_destroy(&reporting);
