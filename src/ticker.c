@@ -31,6 +31,8 @@
 #include <czmq.h>
 #include <sys/timerfd.h>
 #include <errno.h>
+#include <chrono>
+#include <cstdint>
 
 #include "ticker.h"
 
@@ -132,6 +134,16 @@ handle_pipe(struct ticker_context *ctx)
     zstr_free(&command);
 }
 
+static inline uint64_t
+unix_timestamp_ms() noexcept
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()
+        ).count()
+    );
+}
+
 static void
 handle_timerfd(struct ticker_context *ctx)
 {
@@ -145,7 +157,7 @@ handle_timerfd(struct ticker_context *ctx)
     if (expirations > 1)
         zsys_warning("ticker: Missed %" PRIu64 " tick periods", expirations - 1);
 
-    zsock_send(ctx->ticker, "s8", "CLOCK_TICK", zclock_time());
+    zsock_send(ctx->ticker, "s8", "CLOCK_TICK", unix_timestamp_ms());
 }
 
 void ticker_actor(zsock_t *pipe, void *args)
