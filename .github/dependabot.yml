@@ -13,3 +13,11 @@ updates:
         # This prevents CodeQL checks from failing due to version mismatches.
         patterns:
           - "github/codeql-action/*"
+
+    - package-ecosystem: "docker"
+      directory: "/"
+      schedule:
+        interval: "daily"
+      labels:
+        - "dependencies"
+
