@@ -14,10 +14,9 @@ updates:
         patterns:
           - "github/codeql-action/*"
 
-    - package-ecosystem: "docker"
-      directory: "/"
-      schedule:
-        interval: "daily"
-      labels:
-        - "dependencies"
-
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "daily"
+    labels:
+      - "dependencies"
