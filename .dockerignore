@@ -1,3 +1,9 @@
-# CMake common build paths:
-build/
-localbuild/
+# Ignore everything by default.
+*
+
+# Include required source files to build the project.
+!LICENSE 
+!CMakeLists.txt
+!cmake/
+!docker/
+!src/

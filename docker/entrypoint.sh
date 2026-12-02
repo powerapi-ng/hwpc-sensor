@@ -1,3 +1,3 @@
 #!/bin/bash
 
-exec /usr/bin/hwpc-sensor "$@"
+exec /usr/local/bin/hwpc-sensor "$@"

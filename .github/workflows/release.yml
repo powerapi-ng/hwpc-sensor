@@ -49,8 +49,8 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            BUILDKIT_CONTEXT_KEEP_GIT_DIR=1
-            BUILD_TYPE=Release
+            GIT_TAG=${{ github.ref_name }}
+            GIT_REV=${{ github.sha }}
   
   release-notes:
     name: Generate release notes
