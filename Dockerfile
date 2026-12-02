@@ -1,36 +1,58 @@
-# sensor builder image (build tools + development dependencies):
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS sensor-builder
-ENV DEBIAN_FRONTEND=noninteractive
-ARG BUILD_TYPE=Debug
-ARG CAPABILITIES_HARDENING=ON
-ARG MONGODB_SUPPORT=ON
-RUN apt update && \
-    apt install -y build-essential git clang-tidy cmake pkg-config libczmq-dev libpfm4-dev libjson-c-dev libsystemd-dev uuid-dev && \
-    echo "${MONGODB_SUPPORT}" |grep -iq "on" && apt install -y libmongoc-dev || true
-COPY . /usr/src/hwpc-sensor
-RUN cd /usr/src/hwpc-sensor && \
-    GIT_TAG=$(git describe --tags --dirty 2>/dev/null || echo "unknown") \
-    GIT_REV=$(git rev-parse HEAD 2>/dev/null || echo "unknown") \
-    cmake -B build \
-    -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
-    -DCMAKE_C_CLANG_TIDY="clang-tidy" \
-    -DWITH_CAPABILITY_HARDENING="${CAPABILITIES_HARDENING}" \
-    -DWITH_MONGODB="${MONGODB_SUPPORT}" && \
-    cmake --build build --parallel $(getconf _NPROCESSORS_ONLN)
+# Global defaults (inherited by stages):
+ARG MONGODB_SUPPORT=1
 
-# sensor runner image (only runtime depedencies):
+# Sensor builder image (build tools + development dependencies):
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS sensor-builder
+
+ARG MONGODB_SUPPORT
+
+RUN set -eux; \
+    export DEBIAN_FRONTEND="noninteractive"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        pkg-config \
+        libczmq-dev \
+        libpfm4-dev \
+        libjson-c-dev \
+        libsystemd-dev \
+        uuid-dev \
+        libcap2-bin \
+        $( [ "${MONGODB_SUPPORT}" = "1" ] && echo "libmongoc-dev" ) \
+    ; \
+    apt-get dist-clean
+
+COPY . /usr/src/hwpc-sensor
+ARG GIT_TAG GIT_REV
+RUN set -eux; \
+    cmake -B /build -S /usr/src/hwpc-sensor \
+        -DCMAKE_BUILD_TYPE="Release" \
+        -DWITH_MONGODB="${MONGODB_SUPPORT}" \
+    ; \
+    cmake --build /build --parallel $(getconf _NPROCESSORS_ONLN); \
+    setcap "cap_perfmon=p" /build/hwpc-sensor
+
+
+# Sensor runner image (only runtime depedencies):
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS sensor-runner
-ENV DEBIAN_FRONTEND=noninteractive
-ARG BUILD_TYPE=Debug
-ARG MONGODB_SUPPORT=ON
-RUN useradd -d /opt/powerapi -m powerapi && \
-    apt update && \
-    apt install -y libczmq4 libpfm4 libjson-c5 libcap2-bin && \
-    echo "${MONGODB_SUPPORT}" |grep -iq "on" && apt install -y libmongoc2-2 || true && \
-    echo "${BUILD_TYPE}" |grep -iq "debug" && apt install -y libasan8 libubsan1 || true && \
-    rm -rf /var/lib/apt/lists/*
-COPY --from=sensor-builder /usr/src/hwpc-sensor/build/hwpc-sensor /usr/bin/hwpc-sensor
-RUN setcap "cap_perfmon=p" /usr/bin/hwpc-sensor
+
+ARG MONGODB_SUPPORT
+
+RUN set -eux; \
+    useradd -d /opt/powerapi -m powerapi; \
+    export DEBIAN_FRONTEND="noninteractive"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        libczmq4 \
+        libpfm4 \
+        libjson-c5 \
+        $( [ "${MONGODB_SUPPORT}" = "1" ] && echo "libmongoc2-2" ) \
+    ; \
+    apt-get dist-clean
+
+COPY --from=sensor-builder /build/hwpc-sensor /usr/local/bin/hwpc-sensor
 COPY docker/entrypoint.sh /entrypoint.sh
+
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["--help"]
