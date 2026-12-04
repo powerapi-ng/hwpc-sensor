@@ -72,6 +72,9 @@ struct perf_group_cpu_context
     size_t sample_size;
     struct perf_read_format *baseline_sample;
     struct perf_read_format *scratch_sample;
+    bool is_powercap_rapl;
+    char powercap_path[PATH_MAX];
+    uint64_t powercap_max_uj;
 };
 
 /*

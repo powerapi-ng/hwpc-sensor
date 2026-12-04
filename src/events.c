@@ -128,6 +128,17 @@ event_config_create(const char *event_name)
         if (config) {
             snprintf(config->name, NAME_MAX, "%s", event_name);
             config->attr = attr;
+            config->is_powercap_rapl = false;
+        }
+    } else if (!strcasecmp(event_name, "RAPL_ENERGY_PKG") &&
+               !access("/sys/class/powercap/intel-rapl:0/energy_uj", R_OK)) {
+        /* Fallback to Linux powercap RAPL when perf power PMU is unavailable (e.g. Intel Rocket Lake 0xA7). */
+        config = (struct event_config *) malloc(sizeof(struct event_config));
+        if (config) {
+            snprintf(config->name, NAME_MAX, "%s", event_name);
+            config->attr = attr;
+            config->is_powercap_rapl = true;
+            zsys_info("events: using powercap RAPL fallback for %s (perf power PMU unavailable)", event_name);
         }
     }
 
@@ -144,6 +155,7 @@ event_config_dup(struct event_config *config)
         if (copy) {
             snprintf(copy->name, NAME_MAX, "%s", config->name);
             copy->attr = config->attr;
+            copy->is_powercap_rapl = config->is_powercap_rapl;
         }
     }
 

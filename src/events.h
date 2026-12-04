@@ -50,6 +50,7 @@ enum events_group_monitoring_type
  */
 struct event_config
 {
+    bool is_powercap_rapl;
     char name[NAME_MAX];
     struct perf_event_attr attr;
 };

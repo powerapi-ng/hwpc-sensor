@@ -38,6 +38,30 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <string.h>
+#include <cmath>
+#include <time.h>
+
+static int
+read_u64_sysfs(const char *path, uint64_t *out)
+{
+    FILE *f = fopen(path, "r");
+    unsigned long long v = 0;
+    if (!f)
+        return -1;
+    int rc = (fscanf(f, "%llu", &v) == 1) ? 0 : -1;
+    fclose(f);
+    if (rc == 0)
+        *out = (uint64_t) v;
+    return rc;
+}
+
+static uint64_t
+monotonic_ns(void)
+{
+    struct timespec ts = {};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t) ts.tv_sec * 1000000000ULL + (uint64_t) ts.tv_nsec;
+}
 
 #include "target.h"
 #include "hwinfo.h"
@@ -106,6 +130,9 @@ perf_group_cpu_context_create(size_t event_count)
 
     memset(ctx->baseline_sample, 0, ctx->sample_size);
     memset(ctx->scratch_sample, 0, ctx->sample_size);
+    ctx->is_powercap_rapl = false;
+    ctx->powercap_path[0] = '\0';
+    ctx->powercap_max_uj = 0;
 
     return ctx;
 
@@ -218,13 +245,36 @@ perf_context_destroy(struct perf_context *ctx)
 }
 
 static int
-perf_events_group_setup_cpu(struct perf_context *ctx, struct perf_group_cpu_context *cpu_ctx, struct events_group *group, unsigned long perf_flags, const char *cpu_id)
+perf_events_group_setup_cpu(struct perf_context *ctx, struct perf_group_cpu_context *cpu_ctx, struct events_group *group, unsigned long perf_flags, const char *pkg_id, const char *cpu_id)
 {
     int group_fd = -1;
     int perf_fd;
     char *cpu_id_endp = NULL;
     long cpu;
     struct event_config *event = NULL;
+
+    struct event_config *first_ev = (struct event_config *) zlistx_first(group->events);
+    if (first_ev && first_ev->is_powercap_rapl) {
+        char max_path[PATH_MAX] = {0};
+        uint64_t max_uj = 0;
+        snprintf(cpu_ctx->powercap_path, sizeof(cpu_ctx->powercap_path),
+                 "/sys/class/powercap/intel-rapl:%s/energy_uj", pkg_id);
+        snprintf(max_path, sizeof(max_path),
+                 "/sys/class/powercap/intel-rapl:%s/max_energy_range_uj", pkg_id);
+        if (read_u64_sysfs(cpu_ctx->powercap_path, &cpu_ctx->baseline_sample->values[0].value)) {
+            zsys_error("perf<%s>: failed reading powercap %s", ctx->target_name, cpu_ctx->powercap_path);
+            return -1;
+        }
+        if (read_u64_sysfs(max_path, &max_uj))
+            max_uj = 262143328850ULL;
+        cpu_ctx->powercap_max_uj = max_uj;
+        cpu_ctx->is_powercap_rapl = true;
+        uint64_t t = monotonic_ns();
+        cpu_ctx->baseline_sample->nr = 1;
+        cpu_ctx->baseline_sample->time_enabled = t;
+        cpu_ctx->baseline_sample->time_running = t;
+        return 0;
+    }
 
     errno = 0;
     cpu = strtol(cpu_id, &cpu_id_endp, 0);
@@ -307,7 +357,7 @@ perf_events_groups_initialize(struct perf_context *ctx)
                 }
 
                 /* open events of the group for the cpu */
-                if (perf_events_group_setup_cpu(ctx, cpu_ctx, events_group, perf_flags, cpu_id)) {
+                if (perf_events_group_setup_cpu(ctx, cpu_ctx, events_group, perf_flags, pkg_id, cpu_id)) {
                     zsys_error("perf<%s>: failed to setup perf for group=%s pkg=%s cpu=%s", ctx->target_name, events_group_name, pkg_id, cpu_id);
                     goto error;
                 }
@@ -356,6 +406,13 @@ perf_events_groups_enable(struct perf_context *ctx)
 
             for (cpu_ctx = (struct perf_group_cpu_context *) zhashx_first(pkg_ctx->cpus_ctx); cpu_ctx; cpu_ctx = (struct perf_group_cpu_context *) zhashx_next(pkg_ctx->cpus_ctx)) {
                 cpu_id = (const char *) zhashx_cursor(pkg_ctx->cpus_ctx);
+                if (cpu_ctx->is_powercap_rapl) {
+                    read_u64_sysfs(cpu_ctx->powercap_path, &cpu_ctx->baseline_sample->values[0].value);
+                    uint64_t t = monotonic_ns();
+                    cpu_ctx->baseline_sample->time_enabled = t;
+                    cpu_ctx->baseline_sample->time_running = t;
+                    continue;
+                }
                 group_leader_fd = (int *) zlistx_first(cpu_ctx->perf_fds);
                 if (!group_leader_fd) {
                     zsys_error("perf<%s>: no group leader fd for group=%s pkg=%s cpu=%s", ctx->target_name, group_name, pkg_id, cpu_id);
@@ -378,6 +435,16 @@ static int
 perf_events_group_read_cpu(struct perf_group_cpu_context *cpu_ctx)
 {
     int *group_leader_fd = NULL;
+
+    if (cpu_ctx->is_powercap_rapl) {
+        if (read_u64_sysfs(cpu_ctx->powercap_path, &cpu_ctx->scratch_sample->values[0].value))
+            return -1;
+        uint64_t t = monotonic_ns();
+        cpu_ctx->scratch_sample->nr = 1;
+        cpu_ctx->scratch_sample->time_enabled = t;
+        cpu_ctx->scratch_sample->time_running = t;
+        return 0;
+    }
 
     group_leader_fd = (int *) zlistx_first(cpu_ctx->perf_fds);
     if (!group_leader_fd)
@@ -442,7 +509,15 @@ payload_cpu_data_insert_delta(struct payload_cpu_data *cpu_data, struct events_g
         return -1;
 
     for (event = (struct event_config *) zlistx_first(group->events), event_i = 0; event; event = (struct event_config *) zlistx_next(group->events), event_i++) {
-        delta_event_value = current->values[event_i].value - previous->values[event_i].value;
+        if (event->is_powercap_rapl) {
+            uint64_t cur = current->values[event_i].value;
+            uint64_t prev = previous->values[event_i].value;
+            uint64_t delta_uj = (cur >= prev) ? (cur - prev) : (cur + cpu_ctx->powercap_max_uj - prev);
+            /* Convert microjoules to Intel RAPL perf ticks (2^-32 J) expected by SmartWatts ldexp(v, -32). */
+            delta_event_value = (uint64_t) std::llround((double) delta_uj * 4294.967296);
+        } else {
+            delta_event_value = current->values[event_i].value - previous->values[event_i].value;
+        }
         if (zhashx_insert(cpu_data->events, event->name, &delta_event_value))
             return -1;
     }
