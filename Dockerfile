@@ -2,7 +2,7 @@
 ARG MONGODB_SUPPORT=1
 
 # Sensor builder image (build tools + development dependencies):
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS sensor-builder
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS sensor-builder
 
 ARG MONGODB_SUPPORT
 
@@ -35,7 +35,7 @@ RUN set -eux; \
 
 
 # Sensor runner image (only runtime depedencies):
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS sensor-runner
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS sensor-runner
 
 ARG MONGODB_SUPPORT
 
